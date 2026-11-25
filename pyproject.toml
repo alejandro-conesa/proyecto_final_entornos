@@ -1,0 +1,23 @@
+[project]
+name = "proyecto-final-entornos"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "alejandro-conesa", email = "alejandroconesamas@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "mediapipe>=1.2.3",
+    "numpy>=2.5.5",
+    "opencv-python>=5.1.0.95",
+    "scipy>=1.18.1",
+]
+
+[project.scripts]
+proyecto-final-entornos = "proyecto_final_entornos:main"
+
+[build-system]
+requires = ["uv_build>=0.12.12,<0.13.0"]
+build-backend = "uv_build"
