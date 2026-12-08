@@ -3,10 +3,10 @@ Este script une todo y evalua a un sujeto
 '''
 import argparse
 from pathlib import Path
-from degradacion import crear_degradador
-from evaluacion import metricas, unir_con_referencia
-from referencia import fc_referencia_ventanas, leer_referencia
-from rppg import estimar_fc
+from proyecto_final_entornos.degradacion import crear_degradador
+from proyecto_final_entornos.evaluacion import metricas, unir_con_referencia
+from proyecto_final_entornos.referencia import fc_referencia_ventanas, leer_referencia
+from proyecto_final_entornos.rppg import estimar_fc
 
 
 def _n_fotogramas(video):

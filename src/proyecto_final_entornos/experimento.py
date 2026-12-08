@@ -82,7 +82,7 @@ if __name__ == '__main__':
     ap.add_argument('--rehacer', action='store_true', help='borra los CSV existentes de estos clips y repite')
     a = ap.parse_args()
 
-    from evaluar_clip import evaluar_sujeto   
+    from proyecto_final_entornos.evaluar_clip import evaluar_sujeto   
 
     todos = listar_sujetos(a.dataset)
     if a.sujetos:
