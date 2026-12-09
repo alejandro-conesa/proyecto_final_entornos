@@ -1,9 +1,14 @@
 """
-Demo con webcam (Persona A, semana 2). Uso:  python src/demo.py   ('q' para salir)
+Demo con webcam. Uso (desde la raíz del proyecto):
+
+    uv run python -m proyecto_final_entornos.demo        ('q' o Esc para salir)
 
 - Guarda las últimas muestras (≈10 s) en memoria; NO guarda vídeo en disco.
 - Recalcula la FC una vez por segundo.
-- Fiable: FC en grande (verde). No fiable: causa (rojo). Siempre: barra de SNR.
+- Fiable: FC en grande (verde). No fiable: causa (rojo). Sin cara: gris.
+  Mientras se llena el buffer de 10 s: mensaje inicial y barra de progreso.
+- La imagen se muestra en espejo (como un espejo real); la medida se hace
+  sobre el fotograma original.
 - Los textos van sin tildes porque las fuentes de OpenCV no las dibujan.
 """
 import time
@@ -13,8 +18,12 @@ import numpy as np
 from proyecto_final_entornos.rppg import ROIS, NARIZ, BORDE_IZQ, BORDE_DER, VENTANA_S, crear_face_mesh
 from proyecto_final_entornos.fiabilidad import UMBRALES, evaluar_ventana
 
-VERDE, ROJO, GRIS, BLANCO = (0, 200, 0), (0, 0, 220), (150, 150, 150), (255, 255, 255)
+# colores en BGR
+VERDE, ROJO, GRIS, BLANCO, NEGRO = (60, 200, 60), (50, 50, 230), (170, 170, 170), (255, 255, 255), (0, 0, 0)
+FUENTE = cv2.FONT_HERSHEY_SIMPLEX
 SIN_TILDES = {"Señal débil": "Senal debil"}
+VENTANA = "Espejo inteligente - FC"
+SIN_CARA_S = 2.0          # sin cara durante más de esto -> se vacía el buffer y se empieza de nuevo
 
 
 def medir_fotograma(img, fm):
@@ -39,72 +48,134 @@ def medir_fotograma(img, fm):
             float(np.linalg.norm(pts[BORDE_IZQ] - pts[BORDE_DER])), float(np.mean(grises)))
 
 
+# ------------------------------------------------------------------ dibujo
 def texto(img, s, pos, escala, color, grosor=2):
-    cv2.putText(img, s, pos, cv2.FONT_HERSHEY_SIMPLEX, escala, color, grosor, cv2.LINE_AA)
+    """Texto con contorno negro para que se lea sobre cualquier fondo.
+    El grosor se da para una imagen de 640 px de ancho y crece con la resolución."""
+    grosor = max(1, round(grosor * img.shape[1] / 640))
+    cv2.putText(img, s, pos, FUENTE, escala, NEGRO, grosor + 3, cv2.LINE_AA)
+    cv2.putText(img, s, pos, FUENTE, escala, color, grosor, cv2.LINE_AA)
 
 
-def barra_snr(img, snr, y):
-    x0, ancho, alto, min_db, max_db = 20, 250, 18, -10.0, 10.0   # el umbral calibrado es negativo
-    escala = lambda v: np.clip((v - min_db) / (max_db - min_db), 0, 1)
+def franja(img, y0, y1, opacidad=0.55):
+    """Oscurece una franja horizontal para que el texto destaque."""
+    img[y0:y1] = (img[y0:y1] * (1 - opacidad)).astype(np.uint8)
+
+
+def barra(img, x0, y, ancho, alto, fraccion, color):
     cv2.rectangle(img, (x0, y), (x0 + ancho, y + alto), GRIS, 1)
-    lleno = int(ancho * escala(snr))
-    color = VERDE if snr >= UMBRALES["snr_min"] else ROJO
-    cv2.rectangle(img, (x0, y), (x0 + lleno, y + alto), color, -1)
-    xu = x0 + int(ancho * escala(UMBRALES["snr_min"]))
-    cv2.line(img, (xu, y - 4), (xu, y + alto + 4), BLANCO, 2)   # marca del umbral
-    texto(img, f"SNR {snr:.1f} dB", (x0 + ancho + 10, y + 15), 0.5, BLANCO, 1)
+    cv2.rectangle(img, (x0, y), (x0 + int(ancho * np.clip(fraccion, 0, 1)), y + alto), color, -1)
+
+
+def barra_snr(img, snr, x0, y, s):
+    min_db, max_db = -10.0, 10.0          # el umbral calibrado es negativo
+    escala = lambda v: (v - min_db) / (max_db - min_db)
+    ancho, alto = int(220 * s), int(16 * s)
+    barra(img, x0, y, ancho, alto, escala(snr), VERDE if snr >= UMBRALES["snr_min"] else ROJO)
+    xu = x0 + int(ancho * np.clip(escala(UMBRALES["snr_min"]), 0, 1))
+    cv2.line(img, (xu, y - 4), (xu, y + alto + 4), BLANCO, 2)      # marca del umbral
+    texto(img, f"Calidad (SNR {snr:.1f} dB)", (x0 + ancho + int(10 * s), y + alto - 2), 0.5 * s, BLANCO, 1)
+
+
+def dibujar(img, estado, resultado=None, progreso=0.0):
+    """
+    Dibuja la interfaz sobre img (ya en espejo). estado: 'sin_cara', 'midiendo' o 'resultado'.
+    progreso: fracción del buffer de 10 s ya llena (solo para 'midiendo').
+    """
+    h, w = img.shape[:2]
+    s = w / 640                                    # escala de textos según la resolución
+    x = int(20 * s)
+    franja(img, 0, int(120 * s))
+    franja(img, h - int(75 * s), h)
+
+    if estado == "sin_cara":
+        texto(img, "No se detecta cara", (x, int(50 * s)), 1.1 * s, GRIS, 2)
+        texto(img, "Colocate frente a la camara", (x, int(95 * s)), 0.7 * s, GRIS, 2)
+    elif estado == "midiendo":
+        texto(img, "Mira de frente y quedate quieto", (x, int(45 * s)), 0.85 * s, BLANCO, 2)
+        texto(img, f"unos segundos...  {max(0, VENTANA_S * (1 - progreso)):.0f} s",
+              (x, int(80 * s)), 0.7 * s, BLANCO, 2)
+        barra(img, x, int(95 * s), w - 2 * x, int(10 * s), progreso, BLANCO)
+    elif resultado["estado"] == "fiable":
+        texto(img, f"{resultado['fc_bpm']:.0f} bpm", (x, int(95 * s)), 2.6 * s, VERDE, 5)
+        texto(img, "Medicion fiable", (w - int(230 * s), int(45 * s)), 0.7 * s, VERDE, 2)
+    else:
+        motivo = SIN_TILDES.get(resultado["motivo"], resultado["motivo"])
+        texto(img, "No fiable", (x, int(45 * s)), 0.9 * s, ROJO, 2)
+        texto(img, motivo, (x, int(98 * s)), 1.5 * s, ROJO, 4)
+
+    if estado == "resultado":
+        barra_snr(img, resultado["snr"], x, h - int(35 * s), s)
+        texto(img, f"mov {resultado['movimiento']:.3f}  brillo {resultado['brillo']:.0f}",
+              (x, h - int(50 * s)), 0.45 * s, GRIS, 1)
+    texto(img, "q: salir", (w - int(95 * s), h - int(20 * s)), 0.5 * s, GRIS, 1)
+    return img
+
+
+# ------------------------------------------------------------------ bucle
+def abrir_camara(indice=0):
+    cap = cv2.VideoCapture(indice)
+    if not cap.isOpened():
+        raise SystemExit("No se puede abrir la webcam. Comprueba que esta conectada, que ninguna "
+                         "otra aplicacion la esta usando y que el terminal tiene permiso de camara "
+                         "(macOS: Ajustes del Sistema > Privacidad y seguridad > Camara).")
+    return cap
 
 
 def main():
-    cap = cv2.VideoCapture(0)
-    if not cap.isOpened():
-        raise SystemExit("No se puede abrir la webcam")
+    cap = abrir_camara()
     fm = crear_face_mesh()
     buf = deque()                      # (t, rgb, nariz, ancho, brillo)
-    ultimo_calculo, resultado = 0.0, None
+    ultimo_calculo, resultado, fallos = 0.0, None, 0
+    cv2.namedWindow(VENTANA, cv2.WINDOW_NORMAL)
 
-    while True:
-        ok, img = cap.read()
-        if not ok:
-            break
-        ahora = time.time()
-        m = medir_fotograma(img, fm)
-        if m is not None:
-            buf.append((ahora, *m))
-        while buf and ahora - buf[0][0] > VENTANA_S + 1:
-            buf.popleft()
+    try:
+        while True:
+            ok, img = cap.read()
+            if not ok:                 # algunas webcams fallan en los primeros fotogramas
+                fallos += 1
+                if fallos > 50:
+                    raise SystemExit("La webcam ha dejado de enviar imagen.")
+                time.sleep(0.02)
+                continue
+            fallos = 0
+            ahora = time.time()
+            m = medir_fotograma(img, fm)
+            if m is not None:
+                buf.append((ahora, *m))
+            while buf and ahora - buf[0][0] > VENTANA_S + 1:
+                buf.popleft()
 
-        cara_reciente = bool(buf) and ahora - buf[-1][0] < 2.0
-        llena = bool(buf) and buf[-1][0] - buf[0][0] >= VENTANA_S - 0.5
+            cara_reciente = bool(buf) and ahora - buf[-1][0] < SIN_CARA_S
+            if not cara_reciente:      # sin cara: se empieza de cero para no medir con huecos
+                buf.clear()
+                resultado = None
+            llena = bool(buf) and buf[-1][0] - buf[0][0] >= VENTANA_S - 0.5
 
-        if cara_reciente and llena and ahora - ultimo_calculo >= 1.0:
-            ts, rgb, nar, anc, bri = (np.array([b[i] for b in buf]) for i in range(5))
-            resultado = evaluar_ventana(ts, rgb, nar, anc, bri)
-            ultimo_calculo = ahora
+            if cara_reciente and llena and ahora - ultimo_calculo >= 1.0:
+                ts, rgb, nar, anc, bri = (np.array([b[i] for b in buf]) for i in range(5))
+                resultado = evaluar_ventana(ts, rgb, nar, anc, bri)
+                ultimo_calculo = ahora
 
-        if not cara_reciente:
-            resultado = None
-            texto(img, "No se detecta cara", (20, 50), 1.0, ROJO)
-        elif resultado is None:
-            falta = max(0, VENTANA_S - (buf[-1][0] - buf[0][0]))
-            texto(img, f"Midiendo... {falta:.0f} s", (20, 50), 1.0, BLANCO)
-        elif resultado["estado"] == "fiable":
-            texto(img, f"{resultado['fc_bpm']:.0f} bpm", (20, 70), 2.2, VERDE, 4)
-        else:
-            motivo = SIN_TILDES.get(resultado["motivo"], resultado["motivo"])
-            texto(img, "No fiable", (20, 50), 1.0, ROJO)
-            texto(img, motivo, (20, 95), 1.2, ROJO, 3)
+            vista = cv2.flip(img, 1)
+            if not cara_reciente:
+                dibujar(vista, "sin_cara")
+            elif resultado is None:
+                dibujar(vista, "midiendo", progreso=(buf[-1][0] - buf[0][0]) / VENTANA_S)
+            else:
+                dibujar(vista, "resultado", resultado)
 
-        if resultado is not None:
-            barra_snr(img, resultado["snr"], img.shape[0] - 60)
-            texto(img, f"mov {resultado['movimiento']:.3f}  brillo {resultado['brillo']:.0f}",
-                  (20, img.shape[0] - 20), 0.5, BLANCO, 1)
-
-        cv2.imshow("Espejo inteligente - FC", img)
-        if cv2.waitKey(1) & 0xFF == ord("q"):
-            break
-    cap.release()
-    cv2.destroyAllWindows()
+            cv2.imshow(VENTANA, vista)
+            tecla = cv2.waitKey(1) & 0xFF
+            if tecla in (ord("q"), 27):
+                break
+            if cv2.getWindowProperty(VENTANA, cv2.WND_PROP_VISIBLE) < 1:   # cerrada con la X
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        cap.release()
+        cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":

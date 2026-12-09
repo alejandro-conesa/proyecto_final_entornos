@@ -136,7 +136,9 @@ def espectro(pulso, fps):
 
 def fc_y_snr(pulso, fps, semiancho=0.1):
     """FC (bpm) del pico en 45-240 bpm y SNR (dB) estilo Bobbia et al. (2019).
-    OJO: el semiancho de banda (0,1 Hz) es provisional; contrástalo con el paper en la semana 2."""
+    Ecuaciones 3-4 de Bobbia et al.: señal = bandas de semiancho `semiancho` alrededor del
+    pico f0 y de 2·f0; ruido = resto de la banda 0,75-4 Hz. Ellos usan 0,1 Hz de anchura
+    para su métrica de SNR (0,35 Hz para segmentar); aquí 0,1 Hz de semiancho."""
     f, p = espectro(pulso, fps)
     banda = (f >= F_MIN) & (f <= F_MAX)
     fb, pb = f[banda], p[banda]
