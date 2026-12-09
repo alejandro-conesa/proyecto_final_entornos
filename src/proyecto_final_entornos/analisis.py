@@ -122,12 +122,17 @@ def dibujar_curva(curva, ruta_png):
 
 
 # umbrales para A
-def sugerir_snr(df, mae_objetivo, cobertura_min):
+def sugerir_snr(df, mae_objetivo, cobertura_min, mejora=0.5):
     '''
     Umbral de SNR más bajo (= más cobertura) que consigue MAE <= objetivo
-    sin bajar de la cobertura mínima. Si no existe, el de menor MAE con esa cobertura
+    sin bajar de la cobertura mínima. Si no existe, el de menor MAE con esa cobertura.
+
+    El objetivo efectivo es el menor entre `mae_objetivo` y `mejora` x el MAE sin
+    puerta: si sin filtrar ya se cumple el objetivo absoluto, el umbral saldría igual
+    al SNR mínimo de los datos y la puerta no rechazaría nada.
     '''
     total = len(df)
+    mae_objetivo = min(mae_objetivo, mejora * resumir(df)['MAE_bpm'])
     umbrales = np.unique(df["snr"].quantile(np.linspace(0, 0.95, 40)).to_numpy())
     cand = []
     for thr in umbrales:
@@ -147,32 +152,42 @@ def sugerir_snr(df, mae_objetivo, cobertura_min):
 
 def sugerir_movimiento(tabla_mov, bordes):
     '''
-    Punto de partida: el borde entre el tercil medio y el alto. Además dice si el
-    movimiento realmente empeora el error (si no, el umbral es poco más que provisional)
+    Si el movimiento empeora el error (tercil alto >= 1,25 x tercil bajo), el umbral
+    es el borde entre el tercil medio y el alto. Si no lo empeora, rechazar el tercil
+    alto tiraría un tercio de ventanas buenas sin motivo: se usa el movimiento máximo
+    observado (hasta ahí los datos no muestran degradación).
     '''
-    valor = float(bordes[-2]) if len(bordes) >= 3 else float(tabla_mov['mov_hasta'].max())
     poco, mucho = tabla_mov['MAE_bpm'].iloc[0], tabla_mov['MAE_bpm'].iloc[-1]
     ratio = float(mucho / poco) if poco and poco > 0 else np.nan
-    return valor, ratio, bool(ratio >= 1.25)
+    influye = bool(ratio >= 1.25)
+    if influye and len(bordes) >= 3:
+        valor = float(bordes[-2])
+    else:
+        valor = float(tabla_mov['mov_hasta'].max())
+    return valor, ratio, influye
 
 
 def sugerir_brillo(df):
     '''
-    Brillo mínimo desde el cual todos los tramos más claros tienen un error razonable
-    (<= 1,5 x el error de los vídeos sin degradar, o +1 bpm si eso es más)
-      '''
-    base = resumir(df[df['condicion'] == 'original'])['MAE_bpm']
+    Brillo mínimo: el borde superior del tramo con error excesivo más claro de entre
+    los que están por debajo del brillo normal (mediana de los vídeos sin degradar).
+    Error excesivo = > 1,5 x el error de los vídeos sin degradar (o +1 bpm si eso es más).
+
+    Solo se miran los tramos oscuros: un tramo muy claro con error alto (p. ej. por
+    sobreexposición) no debe subir el umbral de «Poca luz».
+    '''
+    orig = df[df['condicion'] == 'original']
+    base = resumir(orig)['MAE_bpm']
     if not np.isfinite(base):
-        base = resumir(df)['MAE_bpm']
+        orig, base = df, resumir(df)['MAE_bpm']
     limite = max(1.5 * base, base + 1.0)
+    brillo_normal = float(orig['brillo'].median())
     t = tabla_brillo(df)
-    t = t[t['aviso'] == ''].sort_values('brillo_desde').reset_index(drop=True)
-    if t.empty:
-        return None, base, limite
-    for i in range(len(t)):
-        if (t['MAE_bpm'].iloc[i:] <= limite).all():
-            return float(t['brillo_desde'].iloc[i]), base, limite
-    return float(t['brillo_desde'].iloc[-1]), base, limite
+    t = t[(t['aviso'] == '') & (t['brillo_hasta'] <= brillo_normal)]
+    malos = t[t['MAE_bpm'] > limite]
+    if malos.empty:
+        return 0.0, base, limite
+    return float(malos['brillo_hasta'].max()), base, limite
 
 
 def evaluar_puertas(df, snr_min, mov_max, brillo_min):
@@ -241,8 +256,12 @@ def main():
         mov_max = float("inf")
 
     brillo_min, base, limite = sugerir_brillo(df)
-    if brillo_min is None:
-        brillo_min = 0.0
+
+    print(f'\nSNR: umbral {snr_min:.2f} dB -> cobertura {cob:.1f} %, MAE {mae:.2f} bpm' + ('' if cumple else ' (no alcanza el objetivo)'))
+    if tm is not None:
+        print(f'Movimiento: umbral {mov_max:.4f} (MAE tercil alto / bajo = {ratio:.2f}; ' +
+              ('el movimiento empeora el error)' if influye else 'no empeora el error: se usa el máximo observado)'))
+    print(f'Brillo: umbral {brillo_min:.0f} (error excesivo si MAE > {limite:.2f} bpm)')
 
     val = evaluar_puertas(df, snr_min, mov_max, brillo_min)
     mostrar('Comprobación: las tres puertas juntas', val)

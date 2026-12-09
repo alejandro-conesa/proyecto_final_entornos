@@ -44,12 +44,13 @@ def texto(img, s, pos, escala, color, grosor=2):
 
 
 def barra_snr(img, snr, y):
-    x0, ancho, alto, max_db = 20, 250, 18, 10.0
+    x0, ancho, alto, min_db, max_db = 20, 250, 18, -10.0, 10.0   # el umbral calibrado es negativo
+    escala = lambda v: np.clip((v - min_db) / (max_db - min_db), 0, 1)
     cv2.rectangle(img, (x0, y), (x0 + ancho, y + alto), GRIS, 1)
-    lleno = int(ancho * np.clip(snr / max_db, 0, 1))
+    lleno = int(ancho * escala(snr))
     color = VERDE if snr >= UMBRALES["snr_min"] else ROJO
     cv2.rectangle(img, (x0, y), (x0 + lleno, y + alto), color, -1)
-    xu = x0 + int(ancho * np.clip(UMBRALES["snr_min"] / max_db, 0, 1))
+    xu = x0 + int(ancho * escala(UMBRALES["snr_min"]))
     cv2.line(img, (xu, y - 4), (xu, y + alto + 4), BLANCO, 2)   # marca del umbral
     texto(img, f"SNR {snr:.1f} dB", (x0 + ancho + 10, y + 15), 0.5, BLANCO, 1)
 

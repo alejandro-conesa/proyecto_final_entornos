@@ -2,8 +2,8 @@
 Puertas de confianza (Persona A, semana 2).
 Aquí vive TODO lo relacionado con la decisión «fiable / no fiable».
 
-Los umbrales están en un único sitio (UMBRALES). Son PROVISIONALES: Persona B
-os pasará los calibrados a mitad de semana. Solo hay que cambiar este diccionario.
+Los umbrales están en un único sitio (UMBRALES). Calibrados por Persona B con
+analisis.py (results/umbrales_para_A.json) sobre UBFC-rPPG.
 """
 import numpy as np
 from proyecto_final_entornos.rppg import chrom, fc_y_snr, VENTANA_S
@@ -11,9 +11,9 @@ from proyecto_final_entornos.rppg import chrom, fc_y_snr, VENTANA_S
 FPS_UNIFORME = 30.0   # la webcam no da fps constantes: se remuestrea a esta frecuencia
 
 UMBRALES = {
-    "snr_min": 2.0,          # dB; por debajo -> «Señal débil»
-    "movimiento_max": 0.03,  # std de la nariz / ancho de cara; por encima -> «Mucho movimiento»
-    "brillo_min": 60.0,      # gris medio (0-255) en las ROIs; por debajo -> «Poca luz»
+    "snr_min": -2.25,         # dB; por debajo -> «Señal débil»
+    "movimiento_max": 0.047,  # std de la nariz / ancho de cara; por encima -> «Mucho movimiento»
+    "brillo_min": 80.0,       # gris medio (0-255) en las ROIs; por debajo -> «Poca luz»
 }
 
 

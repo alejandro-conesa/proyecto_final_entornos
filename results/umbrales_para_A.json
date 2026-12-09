@@ -1,6 +1,6 @@
 {
-  "snr_min": -7.48,
-  "movimiento_max": 0.0158,
-  "brillo_min": 200.0,
+  "snr_min": -2.25,
+  "movimiento_max": 0.047,
+  "brillo_min": 80.0,
   "nota": "Calibrados con experimentos.py + analisis.py. Fiable si snr>=snr_min, movimiento<=movimiento_max y brillo>=brillo_min"
 }
