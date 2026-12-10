@@ -21,7 +21,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
-from reportlab.platypus import Frame, Paragraph, Spacer, Table, TableStyle, Image, Flowable, KeepTogether
+from reportlab.platypus import Paragraph
 
 RAIZ = Path(__file__).resolve().parent.parent
 FUENTES = Path('/System/Library/Fonts/Supplemental')
@@ -70,300 +70,275 @@ def cifras():
             'n_sujetos': v[['dataset', 'sujeto']].drop_duplicates().shape[0]}
 
 
-# ------------------------------------------------------------------ estilos
-def estilos(k):
-    '''k: factor de escala (1 = A3).'''
-    s = lambda **kw: ParagraphStyle('x', **{'fontName': 'Arial', 'textColor': TINTA, **kw})
-    return {
-        'cuerpo': s(fontSize=9.8 * k, leading=12.8 * k, spaceAfter=3.5 * k),
-        'lista': s(fontSize=9.8 * k, leading=12.8 * k, leftIndent=9 * k, bulletIndent=1 * k, spaceAfter=2 * k),
-        'pie': s(fontSize=8.2 * k, leading=10.2 * k, textColor=TINTA2, spaceAfter=5 * k),
-        'h2': s(fontName='Arial-Bold', fontSize=15 * k, leading=18 * k, textColor=AZUL_OSC, spaceBefore=7 * k, spaceAfter=4 * k),
-        'h3': s(fontName='Arial-Bold', fontSize=10.5 * k, leading=13 * k, textColor=AZUL, spaceBefore=4 * k, spaceAfter=2 * k),
-        'celda': s(fontSize=8 * k, leading=9.6 * k),
-        'celda_b': s(fontName='Arial-Bold', fontSize=7.4 * k, leading=9 * k),
-        'ref': s(fontSize=7.4 * k, leading=9 * k, leftIndent=7 * k, firstLineIndent=-7 * k, spaceAfter=1.5 * k),
-        'cifra': s(fontName='Arial-Bold', fontSize=20 * k, leading=22 * k, textColor=AZUL_OSC, alignment=TA_CENTER),
-        'cifra_t': s(fontSize=7 * k, leading=8.5 * k, textColor=TINTA2, alignment=TA_CENTER),
-    }
+# ------------------------------------------------------------------ utilidades de dibujo
+NARANJA_OSC, NARANJA_CLARO = colors.HexColor('#a8461a'), colors.HexColor('#fdeee5')
+GRIS_FONDO, BORDE_TARJ = colors.HexColor('#f4f7fb'), colors.HexColor('#d5e3f5')
 
 
-# ------------------------------------------------------------- diagrama
-class Pipeline(Flowable):
-    '''Esquema del proceso: dos filas de cajas y la decisión de las puertas.'''
+class Lienzo:
+    """Coordenadas en mm medidas desde arriba a la izquierda (A3); k escala a A2."""
 
-    def __init__(self, ancho, k):
-        super().__init__()
-        self.width, self.k = ancho, k
-        self.height = 118 * k            # 2 filas de cajas (38) + separación (12) + salidas (30)
+    def __init__(self, c, H, k):
+        self.c, self.H, self.k = c, H, k
 
-    def caja(self, c, x, y, w, h, titulo, texto, fondo=AZUL_CLARO, borde=AZUL, color_t=AZUL_OSC):
-        k = self.k
-        c.setFillColor(fondo); c.setStrokeColor(borde); c.setLineWidth(0.8 * k)
-        c.roundRect(x, y, w, h, 3 * k, stroke=1, fill=1)
-        c.setFillColor(color_t); c.setFont('Arial-Bold', 7.6 * k)
-        c.drawCentredString(x + w / 2, y + h - 10 * k, titulo)
-        c.setFillColor(TINTA); c.setFont('Arial', 6.6 * k)
-        for i, linea in enumerate(texto.split('\n')):
-            c.drawCentredString(x + w / 2, y + h - 19.5 * k - i * 8 * k, linea)
+    def x(self, v): return v * mm * self.k
+    def y(self, top): return self.H - top * mm * self.k
+    def pt(self, v): return v * self.k
 
-    def flecha(self, c, x0, y0, x1, y1):
-        k = self.k
-        c.setStrokeColor(TINTA2); c.setFillColor(TINTA2); c.setLineWidth(1 * k)
-        c.line(x0, y0, x1, y1)
-        ang = np.arctan2(y1 - y0, x1 - x0); L = 4 * k
-        p = c.beginPath(); p.moveTo(x1, y1)
-        p.lineTo(x1 - L * np.cos(ang - 0.45), y1 - L * np.sin(ang - 0.45))
-        p.lineTo(x1 - L * np.cos(ang + 0.45), y1 - L * np.sin(ang + 0.45)); p.close()
+    def texto(self, t, x, top, w, tam=10, negrita=False, color=TINTA, alin=TA_LEFT, interl=1.28):
+        """Párrafo con su borde superior en top (mm). Devuelve el alto en mm."""
+        est = ParagraphStyle('t', fontName='Arial-Bold' if negrita else 'Arial', fontSize=self.pt(tam),
+                             leading=self.pt(tam * interl), textColor=color, alignment=alin)
+        p = Paragraph(t, est)
+        _, h = p.wrap(self.x(w), 10_000)
+        p.drawOn(self.c, self.x(x), self.y(top) - h)
+        return h / (mm * self.k)
+
+    def caja(self, x, top, w, h, fondo, borde=None, r=3):
+        c = self.c
+        c.setFillColor(fondo)
+        if borde is not None:
+            c.setStrokeColor(borde); c.setLineWidth(self.pt(1))
+        c.roundRect(self.x(x), self.y(top + h), self.x(w), self.x(h), self.x(r), stroke=borde is not None, fill=1)
+
+    def seccion(self, n, titulo, x, top, w):
+        c = self.c
+        c.setFillColor(AZUL_OSC)
+        c.circle(self.x(x + 4), self.y(top + 4), self.x(4), stroke=0, fill=1)
+        c.setFillColor(colors.white); c.setFont('Arial-Bold', self.pt(12))
+        c.drawCentredString(self.x(x + 4), self.y(top + 5.5), str(n))
+        c.setFillColor(AZUL_OSC); c.setFont('Arial-Bold', self.pt(19))
+        c.drawString(self.x(x + 11), self.y(top + 6.3), titulo)
+        c.setStrokeColor(AZUL); c.setLineWidth(self.pt(1.2))
+        c.line(self.x(x + 11 + 4) + c.stringWidth(titulo, 'Arial-Bold', self.pt(19)), self.y(top + 4),
+               self.x(x + w), self.y(top + 4))
+
+    def imagen(self, ruta, x, top, w):
+        from reportlab.lib.utils import ImageReader
+        iw, ih = ImageReader(str(ruta)).getSize()
+        h = w * ih / iw
+        self.c.drawImage(str(ruta), self.x(x), self.y(top + h), self.x(w), self.x(h))
+        return h
+
+    def flecha(self, x0, y0, x1, y1, color=TINTA2, grosor=1.6):
+        c = self.c
+        X0, Y0, X1, Y1 = self.x(x0), self.y(y0), self.x(x1), self.y(y1)
+        c.setStrokeColor(color); c.setFillColor(color); c.setLineWidth(self.pt(grosor))
+        ang = np.arctan2(Y1 - Y0, X1 - X0); L = self.pt(6)
+        c.line(X0, Y0, X1 - 0.8 * L * np.cos(ang), Y1 - 0.8 * L * np.sin(ang))
+        p = c.beginPath(); p.moveTo(X1, Y1)
+        p.lineTo(X1 - L * np.cos(ang - 0.45), Y1 - L * np.sin(ang - 0.45))
+        p.lineTo(X1 - L * np.cos(ang + 0.45), Y1 - L * np.sin(ang + 0.45)); p.close()
         c.drawPath(p, stroke=0, fill=1)
 
-    def draw(self):
-        c, k, W = self.canv, self.k, self.width
-        gap = 7 * k
-        w = (W - 2 * gap) / 3
-        h = 38 * k
-        y1 = self.height - h
-        fila1 = [('1 · Cámara', 'webcam ~30 fps\n640×480'),
-                 ('2 · ROIs', 'MediaPipe Face Mesh\nfrente + 2 mejillas'),
-                 ('3 · Señal RGB', 'media de R, G, B\nen las ROIs')]
-        fila2 = [('4 · CHROM', 'X = 3R − 2G\nY = 1,5R + G − 1,5B'),
-                 ('5 · Welch', 'ventana 10 s, paso 1 s\npico en 45–240 bpm'),
-                 ('6 · Puertas', 'SNR · movimiento\n· brillo')]
-        for i, (t, x) in enumerate(fila1):
-            self.caja(c, i * (w + gap), y1, w, h, t, x)
-            if i < 2:
-                self.flecha(c, i * (w + gap) + w + 1 * k, y1 + h / 2, (i + 1) * (w + gap) - 1 * k, y1 + h / 2)
-        y2 = y1 - h - 12 * k
-        self.flecha(c, 2 * (w + gap) + w / 2, y1 - 1 * k, 0 + w / 2 + 6 * k, y2 + h + 1 * k)
-        for i, (t, x) in enumerate(fila2):
-            self.caja(c, i * (w + gap), y2, w, h, t, x,
-                      **({'fondo': colors.HexColor('#fdeee5'), 'borde': NARANJA, 'color_t': colors.HexColor('#a8461a')} if i == 2 else {}))
-            if i < 2:
-                self.flecha(c, i * (w + gap) + w + 1 * k, y2 + h / 2, (i + 1) * (w + gap) - 1 * k, y2 + h / 2)
-        # salidas
-        y3 = y2 - 30 * k
-        hw = (W - gap) / 2
-        for j, (titulo, texto, col) in enumerate([('Fiable', 'se muestra la FC (verde)', VERDE),
-                                                  ('No fiable', 'sin cifra + motivo (rojo)', ROJO)]):
-            x = j * (hw + gap)
-            c.setFillColor(col); c.roundRect(x, y3, hw, 18 * k, 3 * k, stroke=0, fill=1)
-            c.setFillColor(colors.white); c.setFont('Arial-Bold', 7.8 * k)
-            c.drawCentredString(x + hw / 2, y3 + 10.5 * k, titulo)
-            c.setFont('Arial', 6.6 * k); c.drawCentredString(x + hw / 2, y3 + 3.5 * k, texto)
-            self.flecha(c, 2 * (w + gap) + w / 2, y2 - 1 * k, x + hw / 2, y3 + 18 * k + 1 * k)
 
-    def wrap(self, aw, ah):
-        return self.width, self.height
+# ------------------------------------------------------------------ iconos (centro cx, cy en mm; radio r)
+def icono(L, tipo, cx, cy, r, fondo=AZUL_CLARO, borde=AZUL, tinta=AZUL_OSC):
+    c, X, Y = L.c, L.x, L.y
+    c.setFillColor(fondo); c.setStrokeColor(borde); c.setLineWidth(L.pt(1.4))
+    c.circle(X(cx), Y(cy), X(r), stroke=1, fill=1)
+    u = r / 10                        # unidad del icono en mm (y crece hacia abajo)
+    c.setStrokeColor(tinta); c.setFillColor(tinta); c.setLineWidth(L.pt(1.6 * r / 10))
+    c.setLineCap(1); c.setLineJoin(1)
 
+    def linea(pts, cerrar=False):
+        p = c.beginPath(); p.moveTo(X(cx + pts[0][0] * u), Y(cy + pts[0][1] * u))
+        for a, b in pts[1:]:
+            p.lineTo(X(cx + a * u), Y(cy + b * u))
+        if cerrar: p.close()
+        c.drawPath(p, stroke=1, fill=0)
 
-# ------------------------------------------------------------------ texto
-def P(t, e):
-    return Paragraph(t, e)
+    def rect(x0, y0, w, h, col):     # esquina superior izquierda en unidades de icono
+        c.setFillColor(col); c.rect(X(cx + x0 * u), Y(cy + (y0 + h) * u), X(w * u), X(h * u), stroke=0, fill=1)
 
-
-def lista(items, e):
-    return [Paragraph(t, e['lista'], bulletText='•') for t in items]
-
-
-def figura(ruta, ancho):
-    from reportlab.lib.utils import ImageReader
-    iw, ih = ImageReader(str(ruta)).getSize()
-    return Image(str(ruta), width=ancho, height=ancho * ih / iw)
-
-
-def tabla(datos, anchos, e, k, cabecera=1, resaltar=None, num_desde=1):
-    '''Celdas de texto como párrafos (hacen salto de línea). Columnas >= num_desde a la derecha.'''
-    izq = ParagraphStyle('ci', parent=e['celda'])
-    der = ParagraphStyle('cd', parent=e['celda'], alignment=2)
-    datos = [[Paragraph(str(v).replace('\n', '<br/>'),
-                        ParagraphStyle('h', parent=(der if j >= num_desde else izq), fontName='Arial-Bold',
-                                       textColor=AZUL_OSC, fontSize=(7.4 * k if i < cabecera else 8 * k))
-                        if i < cabecera or i == resaltar else
-                        (der if j >= num_desde else izq))
-              for j, v in enumerate(fila)] for i, fila in enumerate(datos)]
-    t = Table(datos, colWidths=anchos, hAlign='LEFT')
-    st = [          ('TEXTCOLOR', (0, 0), (-1, cabecera - 1), AZUL_OSC),
-          ('LINEBELOW', (0, cabecera - 1), (-1, cabecera - 1), 0.8 * k, AZUL_OSC),
-          ('LINEBELOW', (0, -1), (-1, -1), 0.5 * k, LINEA),
-          ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-          ('TOPPADDING', (0, 0), (-1, -1), 1.6 * k), ('BOTTOMPADDING', (0, 0), (-1, -1), 1.6 * k),
-          ('LEFTPADDING', (0, 0), (-1, -1), 1.5 * k), ('RIGHTPADDING', (0, 0), (-1, -1), 1.5 * k)]
-    if resaltar is not None:
-        st += [('BACKGROUND', (0, resaltar), (-1, resaltar), AZUL_CLARO),
-               ]
-    t.setStyle(TableStyle(st))
-    return t
+    if tipo == 'camara':
+        c.roundRect(X(cx - 5.5 * u), Y(cy + 3.5 * u), X(11 * u), X(7.5 * u), X(1.2 * u), stroke=1, fill=0)
+        rect(-2, -5.4, 4, 1.4, tinta)
+        c.circle(X(cx), Y(cy - 0.2 * u), X(2.3 * u), stroke=1, fill=0)
+    elif tipo == 'cara':
+        c.ellipse(X(cx - 4.5 * u), Y(cy + 6 * u), X(cx + 4.5 * u), Y(cy - 6 * u), stroke=1, fill=0)
+        rect(-2.5, -4.4, 5, 1.8, NARANJA)
+        rect(-3.3, 1.4, 1.9, 1.9, NARANJA); rect(1.4, 1.4, 1.9, 1.9, NARANJA)
+        c.setFillColor(tinta)
+        for dx in (-1.7, 1.7):
+            c.circle(X(cx + dx * u), Y(cy - 0.6 * u), X(0.45 * u), stroke=0, fill=1)
+    elif tipo == 'rgb':
+        for dx, h, col in [(-4, 7, ROJO), (-1.2, 9, VERDE), (1.6, 5.5, AZUL)]:
+            rect(dx, 4.5 - h, 2.4, h, col)
+    elif tipo in ('onda', 'senal'):
+        t = np.linspace(-5.5, 5.5, 80)
+        if tipo == 'onda':
+            pts = [(a, -3 * np.sin(a * 1.75)) for a in t]
+        else:
+            pts = [(a, -1.4 * np.sin(a * 1.75) + 1.1 * np.sin(a * 7.3) + 0.6 * np.cos(a * 13)) for a in t]
+        linea(pts)
+    elif tipo == 'espectro':
+        for dx, h in [(-5, 1.5), (-3.2, 2.2), (-1.4, 3), (0.4, 8.5), (2.2, 2.8), (4, 1.6)]:
+            rect(dx, 4.5 - h, 1.3, h, NARANJA if h > 8 else tinta)
+    elif tipo == 'puerta':
+        linea([(0, -5.5), (4.6, -3.5), (4.6, 0.5), (0, 5.5), (-4.6, 0.5), (-4.6, -3.5)], cerrar=True)
+        linea([(-2.3, -0.2), (-0.5, 1.8), (2.6, -2)])
+    elif tipo == 'sol':
+        c.setFillColor(tinta); c.circle(X(cx), Y(cy), X(2.6 * u), stroke=0, fill=1)
+        for a in np.linspace(0, 2 * np.pi, 8, endpoint=False):
+            linea([(4 * np.cos(a), 4 * np.sin(a)), (5.8 * np.cos(a), 5.8 * np.sin(a))])
+    elif tipo == 'movimiento':
+        c.circle(X(cx), Y(cy - 0.3 * u), X(2.8 * u), stroke=1, fill=0)
+        linea([(-2.6, 4.9), (2.6, 4.9)])
+        for s_ in (-1, 1):
+            linea([(s_ * 4.6, -3.2), (s_ * 6, -0.3), (s_ * 4.6, 2.6)])
+    c.setLineCap(0); c.setLineJoin(0)
 
 
-def columnas(e, k, anchocol, c):
-    t = c['total']
-
-    # ---------------- columna 1: problema, propuesta, dataset
-    col1 = [
-        P('1. Problema AAL', e['h2']),
-        P('La frecuencia cardíaca (FC) en reposo es un indicador sencillo de bienestar: su tendencia a lo largo '
-          'de días refleja cansancio, estrés o falta de sueño. Medirla a diario exige llevar un sensor puesto. '
-          '<b>¿Puede un espejo inteligente medirla solo con mirarse en él, y avisar cuando la medida no es de fiar?</b>', e['cuerpo']),
-        P('2. Propuesta de solución', e['h2']),
-        P('Objetivos', e['h3']),
-        *lista(['Estimar la FC cada segundo a partir del vídeo de la cara, sin contacto.',
-                'Medir cómo afectan el <b>movimiento de la cabeza</b> y la <b>falta de luz</b>.',
-                '<b>Abstenerse</b> cuando la medida no es fiable y explicar por qué.',
-                'Demo en tiempo real con webcam que muestre FC o motivo.'], e),
-        P('Funcionamiento del servicio', e['h3']),
-        P('Mientras la persona está frente al espejo, la cámara registra el color medio de la piel de la frente y '
-          'las mejillas. Cada latido cambia levemente ese color (fotopletismografía remota, rPPG). Cada segundo se '
-          'estima la FC con los últimos 10 s y tres puertas de calidad deciden si se muestra.', e['cuerpo']),
-        P('Decisiones de diseño', e['h3']),
-        *lista(['<b>Método sin entrenamiento</b> (CHROM): no necesita datos etiquetados, es rápido y funciona en un '
-                'portátil en tiempo real.',
-                '<b>Frente y mejillas</b>: las regiones con mejor señal según la revisión de Bondarenko et al. (2025).',
-                '<b>Ventana de 10 s</b>: compromiso entre estabilidad del pico y rapidez de respuesta.',
-                '<b>Abstención con motivo</b> («Poca luz», «Mucho movimiento», «Señal débil») en vez de dar un número dudoso.'], e),
-        P('3. Dataset', e['h2']),
-        P(f'<b>UBFC-rPPG</b> (Bobbia et al., 2019): vídeos de webcam Logitech C920, 640×480, ~30 fps, sin compresión, '
-          f'sincronizados con un oxímetro de dedo Contec CMS50E (referencia).', e['cuerpo']),
-        tabla([['', 'Uso', 'Sujetos', 'Ventan.'],
-               ['DATASET_2', 'Movimiento: juego en pantalla,\nFC 78–131 bpm', '8', '469'],
-               ['DATASET_1', 'Iluminación: sentados,\nFC 68–98 bpm', '4 (×4 luz)', '996']],
-              [19 * mm * k, 41 * mm * k, 13.5 * mm * k, 12.5 * mm * k], e, k, num_desde=2),
-        Spacer(1, 3 * k),
-        *lista(['<b>Selección</b>: PURE era la primera opción, pero no se obtuvo acceso a tiempo; se usó UBFC-rPPG '
-                '(plan B previsto). Clips completos, sin descartar ninguno.',
-                '<b>Preparación</b>: la FC de referencia se calcula de la señal PPG del oxímetro con <i>el mismo estimador</i> '
-                '(Welch, 10 s, paso 1 s); se empareja por instante final de ventana.',
-                '<b>Degradación de luz</b> sintética: brillo ×0,6, ×0,3 y cambio brusco ×1→×0,3, con ruido gaussiano '
-                '(σ = 4) y cuantización a 8 bits.',
-                '<b>Permisos</b>: el dataset se obtiene bajo petición para investigación; no se redistribuye (no está en el repositorio).',
-                '<b>Limitaciones</b>: pocos sujetos y poca variedad de tono de piel; sin escenarios de movimiento '
-                'controlados; poca luz simulada.'], e),
-        P('Privacidad y ética', e['h2']),
-        *lista(['Procesamiento <b>local</b>; no se guarda vídeo: solo medias de color de los últimos 10 s en memoria.',
-                'La FC es un dato de salud: uso voluntario, con consentimiento, aviso visible de que mide e historial borrable.',
-                'Uso de <b>bienestar, no médico</b>: sin validación clínica; no sirve para diagnosticar.'], e),
-    ]
-
-    # ---------------- columna 2: metodología, experimentación
-    filas = [['', 'MAE\nverde', 'MAE\nCHROM', '±5 bpm\nverde', '±5 bpm\nCHROM', 'Cober-\ntura', 'MAE\npuertas']]
-    for nombre, n, ev, ec, pv, pc, cob, mp in c['tabla']:
-        filas.append([nombre, coma(ev, 2), coma(ec, 2), coma(pv) + ' %', coma(pc) + ' %', coma(cob) + ' %',
-                      '—' if np.isnan(mp) else coma(mp, 2)])
-    col2 = [
-        P('4. Metodología', e['h2']),
-        Pipeline(anchocol, k),
-        Spacer(1, 4 * k),
-        P('<b>CHROM</b> (de Haan y Jeanne, 2013): canales normalizados por su media, crominancias X e Y filtradas a '
-          '0,75–4 Hz y pulso S = X − α·Y, con α = σ(X)/σ(Y). Cancela cambios de luz y reflejos.', e['cuerpo']),
-        P('Puertas de confianza (por ventana de 10 s)', e['h3']),
-        tabla([['Medida', 'Cómo se calcula', 'Umbral', 'Si falla'],
-               ['Brillo', 'gris medio en las ROIs (0–255)', '≥ 80', 'Poca luz'],
-               ['Movimiento', 'desv. típica de la nariz / ancho de la cara', '≤ 0,047', 'Mucho movimiento'],
-               ['SNR', 'pico y 2.º armónico (±0,1 Hz) frente al resto (Bobbia et al., 2019)', '≥ −2,25 dB', 'Señal débil']],
-              [16 * mm * k, 36 * mm * k, 15 * mm * k, 19 * mm * k], e, k, num_desde=4),
-        Spacer(1, 2 * k),
-        P('Se comprueban en ese orden (luz y movimiento suelen causar el SNR bajo). Umbrales calibrados con los '
-          'experimentos.', e['pie']),
-        P('5. Experimentación', e['h2']),
-        P('Protocolo', e['h3']),
-        *lista([f'Sin fase de entrenamiento (CHROM no aprende parámetros): se evalúan <b>{c["n"]} ventanas de 10 s</b> '
-                f'de {c["n_sujetos"]} sujetos frente al oxímetro. Solo los 3 umbrales se ajustan con estos datos.',
-                '<b>Métricas</b>: MAE (bpm), % de ventanas con error ≤ 5 bpm y cobertura (% de ventanas en que se da FC).',
-                '<b>Método base</b>: canal verde (Verkruysse et al., 2008), con las mismas ROIs, ventanas y estimador; '
-                'solo cambia la señal de pulso.'], e),
-        P('CHROM frente al método base, y efecto de las puertas', e['h3']),
-        tabla(filas, [19.5 * mm * k] + [11.1 * mm * k] * 6,
-              e, k, resaltar=len(filas) - 1),
-        Spacer(1, 2 * k),
-        P('MAE en bpm. Las cuatro primeras columnas, sin puertas; las dos últimas aplican las tres puertas a CHROM. '
-          'CHROM reduce el error del método base sobre todo cuando cambia la luz.', e['pie']),
-        P('Movimiento de la cabeza', e['h3']),
-        figura(RAIZ / 'poster/fig_movimiento.png', anchocol),
-        P('Sentado frente a una pantalla (DATASET_2) el error no crece con el movimiento (correlación ≈ 0). Un episodio '
-          'de movimiento mayor (sujeto 12-gt) da errores de 30–35 bpm, y las puertas descartan esas ventanas.', e['pie']),
-        P('Conclusiones', e['h2']),
-        *lista(['Con buena luz y la cabeza quieta, la FC en reposo se mide sin contacto con un error medio de ~0,6 bpm.',
-                'CHROM mejora claramente al método base (canal verde), sobre todo con cambios de luz.',
-                'Saber abstenerse es lo que hace útil el servicio: menos medidas, pero de fiar, y con un motivo que la persona entiende.'], e),
-    ]
-
-    # ---------------- columna 3: resultados, integración, referencias
-    cifras_t = Table([[P(coma(t['MAE_sin_puertas'], 2), e['cifra']), P(coma(t['MAE_con_puertas'], 2), e['cifra']),
-                       P(coma(t['pct5_con_puertas']) + ' %', e['cifra'])],
-                      [P('MAE sin puertas (bpm)', e['cifra_t']), P('MAE con puertas (bpm)', e['cifra_t']),
-                       P(f'a ±5 bpm cuando da cifra<br/>(cobertura {coma(t["cobertura_%"])} %)', e['cifra_t'])]],
-                     colWidths=[anchocol / 3] * 3)
-    cifras_t.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), AZUL_CLARO), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                                  ('TOPPADDING', (0, 0), (-1, 0), 5 * k), ('BOTTOMPADDING', (0, 1), (-1, 1), 5 * k)]))
-    ancho_cap = (anchocol - 4 * k) / 2
-    capturas = Table([[figura(RAIZ / 'poster/demo_fiable.jpg', ancho_cap), figura(RAIZ / 'poster/demo_movimiento.jpg', ancho_cap)]],
-                     colWidths=[ancho_cap + 2 * k] * 2)
-    capturas.setStyle(TableStyle([('LEFTPADDING', (0, 0), (-1, -1), 0), ('RIGHTPADDING', (0, 0), (-1, -1), 2 * k)]))
-    col3 = [
-        P('Resultados', e['h2']),
-        cifras_t,
-        Spacer(1, 3 * k),
-        P('Cobertura frente a error', e['h3']),
-        figura(RAIZ / 'poster/fig_cobertura.png', anchocol),
-        P('<b>Abstenerse funciona</b>: al exigir más SNR se dan menos resultados, pero con menos error. Con las tres '
-          'puertas el MAE baja a un tercio y se da FC en dos de cada tres ventanas.', e['pie']),
-        P('Iluminación', e['h3']),
-        figura(RAIZ / 'poster/fig_iluminacion.png', anchocol),
-        P('Con brillo ×0,6 apenas cambia; con ×0,3 el MAE se multiplica por 3,4. Por debajo de ~80 niveles de gris en '
-          'la piel deja de ser fiable (umbral de la puerta). Poca luz simulada: oscurecimiento + ruido de sensor.', e['pie']),
-        P('6. Integración en el espejo inteligente', e['h2']),
-        capturas,
-        P('Capturas de la demo con webcam: medición fiable (izq.) y aviso de movimiento (dcha.).', e['pie']),
-        *lista(['<b>Ejemplo de uso</b>: cada mañana, al peinarse frente al espejo 15–20 s, se registra la FC en reposo y '
-                'el espejo muestra su tendencia semanal.',
-                '<b>Acciones</b>: «Mira de frente y quédate quieto» mientras llena el buffer de 10 s; FC en verde si es '
-                'fiable; si no, sin cifra y con el motivo en rojo para que la persona lo corrija (encender la luz, quedarse quieta).',
-                '<b>Incertidumbre</b>: nunca se muestra una cifra no fiable; si se pierde la cara &gt; 2 s se reinicia la medida. '
-                'Uso de bienestar, <b>no médico</b>.'], e),
-        P('Referencias y fuentes de datos', e['h2']),
-        *[P(r, e['ref']) for r in [
-            'Bobbia, S. et al. (2019). Unsupervised skin tissue segmentation for remote photoplethysmography. '
-            '<i>Pattern Recognition Letters</i>, 124, 82–90. — <b>Dataset UBFC-rPPG.</b>',
-            'Bondarenko, M., Menon, C. y Elgendi, M. (2025). The role of face regions in remote photoplethysmography '
-            'for contactless heart rate monitoring. <i>npj Digital Medicine</i>.',
-            'de Haan, G. y Jeanne, V. (2013). Robust pulse rate from chrominance-based rPPG. <i>IEEE Trans. Biomed. Eng.</i>, 60(10), 2878–2886.',
-            'Verkruysse, W., Svaasand, L. O. y Nelson, J. S. (2008). Remote plethysmographic imaging using ambient light. '
-            '<i>Optics Express</i>, 16(26), 21434–21445.',
-            'MediaPipe Face Mesh (Google). Código: README del repositorio del proyecto.']],
-    ]
-    return col1, col2, col3
+def pildora(L, x, top, w, h, fondo, texto, sub):
+    L.caja(x, top, w, h, fondo, r=h / 2)
+    c = L.c
+    c.setFillColor(colors.white); c.setFont('Arial-Bold', L.pt(12.5))
+    c.drawCentredString(L.x(x + w / 2), L.y(top + h * 0.48), texto)
+    c.setFont('Arial', L.pt(9.5))
+    c.drawCentredString(L.x(x + w / 2), L.y(top + h * 0.83), sub)
 
 
+# ------------------------------------------------------------------ póster
 def dibujar(ruta, tam, k):
     W, H = tam
     c = canvas.Canvas(str(ruta), pagesize=tam)
     c.setTitle(TITULO); c.setAuthor(INTEGRANTES)
-    e = estilos(k)
-    m, gut = 11 * mm * k, 7 * mm * k
-    # cabecera
-    hc = 46 * mm * k
-    c.setFillColor(AZUL_OSC); c.rect(0, H - hc, W, hc, stroke=0, fill=1)
-    tam_t = min(30 * k, 30 * k * (W - 2 * m) / pdfmetrics.stringWidth(TITULO, 'Arial-Bold', 30 * k))
-    c.setFillColor(colors.white); c.setFont('Arial-Bold', tam_t)
-    c.drawString(m, H - 19 * mm * k, TITULO)
-    c.setFont('Arial', 16 * k); c.setFillColor(colors.HexColor('#cce3fd'))
-    c.drawString(m, H - 28 * mm * k, SUBTITULO)
-    c.setFont('Arial-Bold', 11.5 * k); c.setFillColor(colors.white)
-    c.drawString(m, H - 37 * mm * k, INTEGRANTES)
-    c.setFont('Arial', 9 * k); c.setFillColor(colors.HexColor('#cce3fd'))
-    c.drawString(m, H - 42 * mm * k, CURSO)
-    # columnas
-    anchocol = (W - 2 * m - 2 * gut) / 3
-    alto = H - hc - 2 * m + 4 * mm * k
-    cols = columnas(e, k, anchocol, cifras())
-    for i, flow in enumerate(cols):
-        x = m + i * (anchocol + gut)
-        f = Frame(x, m, anchocol, alto, leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0, showBoundary=0)
-        sobra = f.addFromList(flow, c) or flow
-        if flow:
-            print(f'AVISO: no cabe en la columna {i + 1}: {len(flow)} elementos')
-        if i < 2:
-            c.setStrokeColor(LINEA); c.setLineWidth(0.5 * k)
-            c.line(x + anchocol + gut / 2, m, x + anchocol + gut / 2, m + alto)
+    L = Lienzo(c, H, k)
+    d = cifras(); t = d['total']
+    M, AN = 12, 297 - 24                       # margen y ancho útil (mm de A3)
+    fila_base = {f[0]: f for f in d['tabla']}
+
+    # ---------- cabecera
+    c.setFillColor(AZUL_OSC); c.rect(0, L.y(40), W, L.x(40) + 1, stroke=0, fill=1)
+    tam_t = min(31 * k, 31 * k * L.x(AN) / pdfmetrics.stringWidth(TITULO, 'Arial-Bold', 31 * k))
+    c.setFillColor(colors.white); c.setFont('Arial-Bold', tam_t); c.drawString(L.x(M), L.y(17), TITULO)
+    c.setFillColor(colors.HexColor('#cce3fd')); c.setFont('Arial', L.pt(15.5)); c.drawString(L.x(M), L.y(26), SUBTITULO)
+    c.setFillColor(colors.white); c.setFont('Arial-Bold', L.pt(12)); c.drawString(L.x(M), L.y(34.5), INTEGRANTES)
+    c.setFillColor(colors.HexColor('#cce3fd')); c.setFont('Arial', L.pt(9))
+    c.drawRightString(L.x(M + AN), L.y(34.5), 'Entornos Inteligentes (AAL) · Grupo 1 · Trabajo 1A: servicios para un espejo inteligente')
+
+    # ---------- 1. problema + captura
+    top = 46
+    wim = 120
+    L.seccion(1, 'El problema', M, top, AN - wim - 6)
+    L.texto('La frecuencia cardíaca en reposo refleja cansancio, estrés o falta de sueño… pero medirla cada día '
+            'exige llevar un sensor.', M, top + 13, 140, tam=12, color=TINTA2)
+    L.texto('¿Puede un espejo medir tu pulso <font color="#257de0">solo con mirarte</font>, y avisarte cuando '
+            '<font color="#d03a3b">no está seguro</font>?', M, top + 29, 140, tam=17, negrita=True, color=AZUL_OSC, interl=1.2)
+    for i, (txt, ic) in enumerate([('Sin contacto', 'cara'), ('Tiempo real', 'camara'), ('Sabe abstenerse', 'puerta')]):
+        x = M + i * 47
+        icono(L, ic, x + 6, top + 57, 6)
+        L.texto(txt, x + 14, top + 54.8, 30, tam=10.5, negrita=True, color=AZUL_OSC)
+    him = L.imagen(RAIZ / 'poster/demo_fiable.jpg', M + AN - wim, top + 1, wim)
+    L.texto('Nuestra demo con webcam: medición fiable en verde', M + AN - wim, top + 2.5 + him, wim, tam=8.5,
+            color=TINTA2, alin=TA_CENTER)
+
+    # ---------- 2. cómo funciona
+    top = 122
+    L.seccion(2, 'Cómo funciona', M, top, AN)
+    pasos = [('camara', 'Cámara', 'webcam, ~30 fps'), ('cara', 'Frente y mejillas', 'MediaPipe Face Mesh'),
+             ('rgb', 'Color de la piel', 'media de R, G y B'), ('onda', 'Pulso (CHROM)', 'cancela luz y reflejos'),
+             ('espectro', 'Frecuencia', 'pico del espectro, 10 s'), ('puerta', '3 puertas', '¿es de fiar?')]
+    paso = AN / 6
+    cy = top + 23
+    for i, (ic, tit, sub) in enumerate(pasos):
+        cx = M + paso * (i + 0.5)
+        n = i == 5
+        icono(L, ic, cx, cy, 10.5, **({'fondo': NARANJA_CLARO, 'borde': NARANJA, 'tinta': NARANJA_OSC} if n else {}))
+        L.texto(tit, cx - paso / 2, cy + 13, paso, tam=11, negrita=True, color=NARANJA_OSC if n else AZUL_OSC, alin=TA_CENTER)
+        L.texto(sub, cx - paso / 2, cy + 18.5, paso, tam=9, color=TINTA2, alin=TA_CENTER)
+        if i < 5:
+            L.flecha(cx + 12.5, cy, cx + paso - 12.5, cy)
+
+    # ---------- 3. puertas
+    top = 172
+    L.seccion(3, 'Tres puertas de confianza', M, top, AN)
+    puertas = [('sol', 'Brillo de la piel', '≥ 80', 'Poca luz'),
+               ('movimiento', 'Movimiento de la cabeza', '≤ 0,047', 'Mucho movimiento'),
+               ('senal', 'Calidad de la señal (SNR)', '≥ −2,25 dB', 'Señal débil')]
+    gp = 7
+    wp = (AN - 2 * gp) / 3
+    for i, (ic, med, umb, motivo) in enumerate(puertas):
+        x = M + i * (wp + gp)
+        L.caja(x, top + 12, wp, 27, GRIS_FONDO)
+        icono(L, ic, x + 12, top + 25.5, 8)
+        L.texto(med, x + 23, top + 15.5, wp - 25, tam=10, color=TINTA2)
+        L.texto(umb, x + 23, top + 20.5, wp - 25, tam=17, negrita=True, color=AZUL_OSC)
+        L.texto(f'si no: <b>«{motivo}»</b>', x + 23, top + 30, wp - 25, tam=10, color=ROJO)
+    pildora(L, M + 28, top + 44, 100, 12, VERDE, 'Pasa las tres → Fiable', 'se muestra la FC')
+    pildora(L, M + AN - 128, top + 44, 100, 12, ROJO, 'Falla una → No fiable', 'no da cifra y dice el motivo')
+
+    # ---------- 4. resultados
+    top = 232
+    L.seccion(4, 'Resultados', M, top, AN)
+    L.texto(f'{d["n"]} ventanas de 10 s · {d["n_sujetos"]} sujetos · comparadas con un oxímetro de dedo · '
+            'sin fase de entrenamiento', M + 11, top + 9.5, AN - 11, tam=9.5, color=TINTA2)
+    gx = [(coma(fila_base['Todas'][2], 2), coma(t['MAE_sin_puertas'], 2), 'bpm de error medio',
+           'método base → CHROM'),
+          (coma(t['MAE_sin_puertas'], 2), coma(t['MAE_con_puertas'], 2), 'bpm de error medio',
+           'sin puertas → con puertas'),
+          (None, coma(t['pct5_con_puertas']) + ' %', 'de las cifras, a menos de 5 bpm',
+           f'da FC en el {coma(t["cobertura_%"], 0)} % de las ventanas')]
+    gb = 6
+    wb = (AN - 2 * gb) / 3
+    for i, (a, b_, u, sub) in enumerate(gx):
+        x = M + i * (wb + gb)
+        L.caja(x, top + 16, wb, 25, AZUL_CLARO)
+        txt = (f'<font color="#8a8a8a" size="{L.pt(17)}">{a}</font> → ' if a else '') + b_
+        L.texto(txt, x, top + 18.5, wb, tam=25, negrita=True, color=AZUL_OSC, alin=TA_CENTER, interl=1.1)
+        L.texto(u, x, top + 29, wb, tam=9.5, color=TINTA, alin=TA_CENTER)
+        L.texto(sub, x, top + 34, wb, tam=9, color=TINTA2, alin=TA_CENTER)
+    gf = 9
+    wf = (AN - gf) / 2
+    L.texto('CHROM frente al método base (canal verde)', M, top + 45, wf, tam=11.5, negrita=True, color=AZUL)
+    L.texto('Abstenerse reduce el error', M + wf + gf, top + 45, wf, tam=11.5, negrita=True, color=AZUL)
+    h1 = L.imagen(RAIZ / 'poster/fig_base.png', M, top + 51, wf)
+    L.imagen(RAIZ / 'poster/fig_cobertura_grande.png', M + wf + gf, top + 51, wf)
+    L.texto('Mismas regiones y ventanas: solo cambia cómo se obtiene el pulso.', M, top + 52 + h1, wf, tam=8.5, color=TINTA2)
+    L.texto('Cuanto más exigentes las puertas, menos cifras, pero más precisas.', M + wf + gf, top + 52 + h1, wf,
+            tam=8.5, color=TINTA2)
+
+    # ---------- 5. tarjetas finales
+    top = 346
+    gc = 6
+    wc = (AN - 2 * gc) / 3
+    alto_t = 58
+    tarjetas = [('Datos: UBFC-rPPG', [
+                    '<b>12 sujetos</b>: webcam 640×480 + oxímetro de dedo como referencia',
+                    'Movimiento (8 sujetos) y luz degradada ×0,6 · ×0,3 · cambio brusco (4 sujetos)',
+                    'Plan B (PURE no llegó a tiempo). Bajo petición: no se redistribuye',
+                    'Límites: pocos sujetos y tonos de piel; poca luz simulada']),
+                ('En el espejo', None),
+                ('Uso responsable', [
+                    'Todo <b>en local</b>: no se guarda vídeo, solo 10 s de medias de color',
+                    'Uso <b>voluntario</b>, con aviso visible e historial borrable',
+                    '<b>Bienestar, no diagnóstico</b>: sin validación clínica',
+                    'Nunca muestra una cifra dudosa; si pierde la cara más de 2 s, vuelve a empezar'])]
+    for i, (tit, items) in enumerate(tarjetas):
+        x = M + i * (wc + gc)
+        L.caja(x, top, wc, alto_t, colors.white, borde=BORDE_TARJ)
+        c.setFillColor(AZUL_OSC)
+        c.roundRect(L.x(x), L.y(top + 9), L.x(wc), L.x(9), L.x(3), stroke=0, fill=1)
+        c.rect(L.x(x), L.y(top + 9), L.x(wc), L.x(4), stroke=0, fill=1)
+        L.texto(tit, x + 4, top + 2.4, wc - 8, tam=12, negrita=True, color=colors.white)
+        if items:
+            yy = top + 12.5
+            for it in items:
+                yy += L.texto('• ' + it, x + 4, yy, wc - 8, tam=9.3) + 1.6
+        else:
+            wi = 30 * 1920 / 1072
+            hi = L.imagen(RAIZ / 'poster/demo_movimiento.jpg', x + (wc - wi) / 2, top + 12, wi)
+            wi = wc - 8
+            L.texto('Cada mañana, 15 s frente al espejo: FC en reposo y su tendencia semanal. '
+                    'Si no es fiable, dice qué corregir.', x + 4, top + 13.5 + hi, wi, tam=9.3)
+
+    # ---------- referencias
+    L.texto('<b>Referencias.</b> Bobbia et al. (2019), <i>Pattern Recognit. Lett.</i> 124:82–90 (dataset UBFC-rPPG) · '
+            'de Haan y Jeanne (2013), <i>IEEE TBME</i> 60(10):2878–86 (CHROM) · Verkruysse et al. (2008), '
+            '<i>Opt. Express</i> 16(26):21434–45 (canal verde) · Bondarenko et al. (2025), <i>npj Digit. Med.</i> '
+            '(regiones de la cara) · MediaPipe Face Mesh (Google) · Código: README del repositorio.',
+            M, 407, AN, tam=7.8, color=TINTA2)
     c.showPage(); c.save()
     print('Guardado', ruta)
 

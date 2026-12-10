@@ -106,9 +106,70 @@ def movimiento(df):
     plt.close(fig)
 
 
+# ---------------------------------------------------------------- póster visual (media anchura A3)
+MEDIA = 132 / 25.4         # pulgadas: medio póster A3
+GRIS = '#9a9a9a'
+
+
+def _grande():
+    plt.rcParams.update({'font.size': 9, 'axes.labelsize': 9, 'xtick.labelsize': 8.5, 'ytick.labelsize': 8.5,
+                         'legend.fontsize': 8.5})
+
+
+def base_vs_chrom():
+    import glob
+    import pandas as pd
+    b = pd.concat([pd.read_csv(f) for f in sorted(glob.glob(str(RAIZ / 'results/base/*.csv')))], ignore_index=True)
+    grupos = [('Movimiento', b.dataset == 'DATASET_2'),
+              ('Luz\noriginal', (b.dataset == 'DATASET_1') & (b.condicion == 'original')),
+              ('Brillo\n×0,6', b.condicion == 'oscuro_0.6'),
+              ('Brillo\n×0,3', b.condicion == 'oscuro_0.3'),
+              ('Cambio\nbrusco', b.condicion == 'brusco_1.0_a_0.3')]
+    ev = [(b[m].fc_verde - b[m].fc_ref).abs().mean() for _, m in grupos]
+    ec = [(b[m].fc_chrom - b[m].fc_ref).abs().mean() for _, m in grupos]
+    fig, ax = plt.subplots(figsize=(MEDIA, 2.1))
+    x = np.arange(len(grupos)); w = 0.36
+    for dx, vals, col, nom in [(-w / 2 - 0.01, ev, GRIS, 'Método base (canal verde)'), (w / 2 + 0.01, ec, F.AZUL, 'CHROM (nuestro)')]:
+        ax.bar(x + dx, vals, width=w, color=col, label=nom)
+        for xi, v in zip(x + dx, vals):
+            ax.text(xi, v + 0.15, F.coma(v, 1), ha='center', va='bottom', fontsize=8)
+    ax.set_xticks(x, [g for g, _ in grupos])
+    ax.set_ylabel('Error medio (bpm)')
+    ax.set_ylim(0, max(ev) * 1.22)
+    ax.grid(axis='x', visible=False)
+    ax.legend(loc='upper left', frameon=False)
+    ax.yaxis.set_major_formatter(F.EJE_COMA)
+    fig.tight_layout(pad=0.3)
+    fig.savefig(SALIDA / 'fig_base.png')
+    plt.close(fig)
+
+
+def cobertura_simple(df):
+    curva = curva_cobertura_error(df)
+    a_tres = df[df['fiable']]
+    cx, cy = 100 * len(a_tres) / len(df), a_tres['error'].mean()
+    fig, ax = plt.subplots(figsize=(MEDIA, 2.1))
+    ax.plot(curva['cobertura_%'], curva['MAE_bpm'], '-o', color=F.AZUL, lw=2, ms=5, label='Exigiendo cada vez más SNR')
+    ax.plot(cx, cy, 's', color=F.NARANJA, ms=9, markeredgecolor='white', markeredgewidth=1.5, label='Nuestras tres puertas')
+    x0, y0 = curva['cobertura_%'].iloc[0], curva['MAE_bpm'].iloc[0]
+    ax.annotate(f'Sin puertas: {F.coma(y0, 2)} bpm', (x0, y0), xytext=(8, -2), textcoords='offset points', fontsize=8.5, va='center')
+    ax.annotate(f'{F.coma(cy, 2)} bpm con FC en\nel {F.coma(cx, 0)} % de ventanas', (cx, cy), xytext=(6, -24),
+                textcoords='offset points', fontsize=8.5, color='#a8461a', fontweight='bold')
+    ax.invert_xaxis()
+    ax.set_ylim(0, y0 * 1.2)
+    ax.set_xlabel('Cobertura (% de ventanas con FC)')
+    ax.set_ylabel('Error medio (bpm)')
+    ax.legend(loc='upper right', frameon=False)
+    F.ejes_con_coma(ax)
+    fig.tight_layout(pad=0.3)
+    fig.savefig(SALIDA / 'fig_cobertura_grande.png')
+    plt.close(fig)
+
+
 def main():
     df = F.anotar_umbrales(cargar(RAIZ / 'results/ventanas'))
     cobertura(df); iluminacion(df); movimiento(df)
+    _grande(); base_vs_chrom(); cobertura_simple(df)
 
 
 if __name__ == '__main__':
