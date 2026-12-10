@@ -56,6 +56,9 @@ uv run python -m proyecto_final_entornos.experimento iluminacion --dataset ../da
 
 # Tablas, curva cobertura-error y umbrales calibrados (results/)
 uv run python -m proyecto_final_entornos.analisis
+
+# Figuras y tablas finales de la memoria (results/figuras/)
+uv run python -m proyecto_final_entornos.figuras
 ```
 
 ## Estructura
