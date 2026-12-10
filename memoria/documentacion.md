@@ -10,7 +10,7 @@ de dedo, con movimiento de la cabeza y con poca luz simulada, y se acompaña de 
 real con la webcam.
 
 - Código e instrucciones de instalación y uso: `README.md`.
-- Vídeo de la demo: `results/prueba_fc_entornos.mov`.
+- Vídeo de la demo: <https://drive.google.com/file/d/169tALd2JPQPUXurW4uJshMj3GxZRpqKk/view?usp=sharing>
 
 **Contenido**
 

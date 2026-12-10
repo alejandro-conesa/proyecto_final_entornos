@@ -59,6 +59,19 @@ uv run python -m proyecto_final_entornos.analisis
 
 # Figuras y tablas finales de la memoria (results/figuras/)
 uv run python -m proyecto_final_entornos.figuras
+
+# Método base (canal verde) frente a CHROM en los mismos clips (results/base/)
+uv run python -m proyecto_final_entornos.base_verde
+```
+
+## Póster
+
+Desde la raíz del proyecto (reportlab solo se usa aquí, por eso va con `--with`):
+
+```bash
+uv run python poster/figuras_poster.py
+uv run --with reportlab python poster/poster.py        # A3 -> poster/poster.pdf
+uv run --with reportlab python poster/poster.py --a2   # A2 -> poster/poster_A2.pdf
 ```
 
 ## Estructura
